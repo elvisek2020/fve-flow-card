@@ -1046,12 +1046,9 @@ export class FveFlowCard extends LitElement {
     // nedává. Patra s `island_switchable: false` jedou z měniče vždy.
     const floorsFromGrid = this._floorSource() === 'grid';
     const fromGrid = (f: FloorConfig) => floorsFromGrid && isSwitchable(f);
-    // Část pater ze sítě a část z měniče: každý zdroj má vlastní svislou dráhu.
-    const mixed = floorsFromGrid && floors.some((f) => isSwitchable(f)) && floors.some((f) => !isSwitchable(f));
+    // Síť i měnič mají vlastní svislici, takže jdou kombinovat po patrech.
     const islandPath = (f: FloorConfig, i: number) =>
-      mixed
-        ? (fromGrid(f) ? layout.paths.islandTapsMixed.grid : layout.paths.islandTapsMixed.inverter)[i]
-        : (fromGrid(f) ? layout.paths.islandTapsGrid : layout.paths.islandTaps)[i];
+      (fromGrid(f) ? layout.paths.islandTapsGrid : layout.paths.islandTaps)[i];
     const islandP = (f: FloorConfig) =>
       f.island_power && hasNum(this.hass, f.island_power)
         ? toNum(this.hass, f.island_power)

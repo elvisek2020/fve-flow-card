@@ -31,14 +31,14 @@ export interface Layout {
     pvSolcast: string;
     /** Síť domu → AC IN měniče (nabíjení ze sítě); prázdné = nekreslí se (mobil). */
     gridAcIn: string;
+    /** Okruhy FVE pater z měniče: vlastní svislice, dál od pater než síťová. */
     islandTaps: string[];
-    /** Okruhy FVE pater napájené ze sítě: z levého boku sítě po stejném trunku (místo z měniče). */
-    islandTapsGrid: string[];
     /**
-     * Část pater ze sítě a část z měniče (`island_switchable: false`): každý zdroj
-     * má vlastní svislou dráhu, aby se linky nepřekrývaly.
+     * Okruhy FVE pater napájené ze sítě: z levého boku sítě po svislici, která má
+     * od pater stejný odstup jako pravý síťový trunk. Se svislicí měniče se
+     * nepřekrývá, takže jde kombinovat po patrech (`island_switchable: false`).
      */
-    islandTapsMixed: { inverter: string[]; grid: string[] };
+    islandTapsGrid: string[];
     gridTaps: string[];
   };
 }
@@ -86,13 +86,13 @@ const GRID_H = 185;
 const FLOOR_GAP = 30;
 // Stejná mezera mezi AC-IN a prvním patrem jako mezi jednotlivými patry.
 const FLOORS_TOP = 40 + GRID_H + FLOOR_GAP;
-// Oba svislé trunky (FVE vlevo, grid vpravo) drží od boxů pater stejný odstup.
+// Síťové svislice do pater (vpravo do síťových okruhů, vlevo do okruhů FVE
+// přepnutých na síť) drží od boxů pater stejný odstup. Svislice z měniče vede
+// v půli mezi měničem a patry (počítá se v layoutu).
 const TRUNK_GAP = 40;
 const GRID_TRUNK_X = 1388;
 const FLOOR_X = GRID_TRUNK_X - TRUNK_GAP - FLOOR_W;
-const ISLAND_TRUNK_X = FLOOR_X - TRUNK_GAP;
-/** Dráha okruhů FVE ze sítě ve smíšeném stavu: v půli mezi ostrovním trunkem a patry. */
-const ISLAND_GRID_LANE_X = FLOOR_X - TRUNK_GAP / 2;
+const ISLAND_GRID_X = FLOOR_X - TRUNK_GAP;
 
 /**
  * Spočítá souřadnice uzlů a SVG cesty propojení pro daný počet pater.
@@ -190,6 +190,8 @@ export function computeLayout(floorCount: number, opts: LayoutOptions = {}): Lay
   // Dvě svislé dráhy v mezeře mezi levým sloupcem a měničem (třetiny mezery):
   // levá pro MPPT a baterii (svislé úseky se výškově nepřekrývají), pravá
   // jen pro nabíjení ze sítě. Žádné dvě svislice tak neleží přes sebe.
+  // Svislice okruhů FVE z měniče: v půli mezi pravým bokem měniče a patry.
+  const islandFveX = Math.round((inverter.x + inverter.w + FLOOR_X) / 2);
   const laneGap = inverter.x - LEFT_EDGE;
   const leftLaneX = Math.round(LEFT_EDGE + laneGap / 3);
   const rightLaneX = Math.round(LEFT_EDGE + (2 * laneGap) / 3);
@@ -207,32 +209,21 @@ export function computeLayout(floorCount: number, opts: LayoutOptions = {}): Lay
       if (chargeBlock) {
         return `M ${chargeBlock.x + chargeBlock.w} ${chargeBlock.y + 60} H ${rightLaneX} V ${invAcInY} H ${inverter.x}`;
       }
-      const bendX = Math.round((inverter.x + inverter.w + FLOOR_X) / 2) - 20;
+      const bendX = islandFveX - 20;
       const midY = Math.round((solcast.y + solcast.h + inverter.y) / 2);
       return `M ${grid.x} ${grid.y + grid.h * 0.75} H ${bendX} V ${midY} H ${inverter.x + inverter.w - 50} V ${inverter.y}`;
     })(),
     islandTaps: floors.map((f) => {
       const fy = f.y + f.h / 2;
-      return `M ${inverter.x + inverter.w} ${invOutY} H ${ISLAND_TRUNK_X} V ${fy} H ${f.x}`;
+      return `M ${inverter.x + inverter.w} ${invOutY} H ${islandFveX} V ${fy} H ${f.x}`;
     }),
     // Spodní část levého boku sítě: pod spojkou síť → AC IN (bez bloku nabíjení
-    // vede na 3/4 výšky), takže se s ní trunk nekříží.
+    // vede na 3/4 výšky), takže se s ní svislice nekříží. Síť přichází zprava,
+    // vodorovné úseky měniče (zleva) proto nekříží.
     islandTapsGrid: floors.map((f) => {
       const fy = f.y + f.h / 2;
-      return `M ${grid.x} ${grid.y + grid.h - 30} H ${ISLAND_TRUNK_X} V ${fy} H ${f.x}`;
+      return `M ${grid.x} ${grid.y + grid.h - 30} H ${ISLAND_GRID_X} V ${fy} H ${f.x}`;
     }),
-    // Smíšený stav: měnič zůstává na ostrovním trunku, síť vede vnitřní dráhou
-    // mezi trunkem a patry (přichází zprava, takže vodorovné úseky měniče nekříží).
-    islandTapsMixed: {
-      inverter: floors.map((f) => {
-        const fy = f.y + f.h / 2;
-        return `M ${inverter.x + inverter.w} ${invOutY} H ${ISLAND_TRUNK_X} V ${fy} H ${f.x}`;
-      }),
-      grid: floors.map((f) => {
-        const fy = f.y + f.h / 2;
-        return `M ${grid.x} ${grid.y + grid.h - 30} H ${ISLAND_GRID_LANE_X} V ${fy} H ${f.x}`;
-      }),
-    },
     gridTaps: floors.map((f) => {
       const fy = f.y + f.h / 2;
       return `M ${grid.x + grid.w} ${gridPortY} H ${GRID_TRUNK_X} V ${fy} H ${f.x + f.w}`;
@@ -267,10 +258,10 @@ const MOBILE_GAP = 26;
 // Trunky pro toky do pater vedou v okrajích mimo box, aby nekřížily obsah:
 // ostrovní (FVE) vlevo, gridový vpravo — patra tak zachovají stejné
 // rozložení zón (FVE vlevo / grid vpravo) jako v širokém layoutu.
-const MOBILE_ISLAND_TRUNK_X = MOBILE_X - 10;
-// Smíšený stav (část okruhů FVE ze sítě, část z měniče): dvě dráhy v levém okraji.
-const MOBILE_MIXED_INVERTER_X = MOBILE_X - 15;
-const MOBILE_MIXED_GRID_X = MOBILE_X - 5;
+// Vlevo jsou dvě svislice: síť do okruhů FVE (stejný odstup jako pravý
+// síťový trunk) a vně od ní měnič.
+const MOBILE_ISLAND_GRID_X = MOBILE_X - 10;
+const MOBILE_ISLAND_FVE_X = MOBILE_X - 16;
 const MOBILE_GRID_TRUNK_X = MOBILE_X + MOBILE_NODE_W + 10;
 
 /**
@@ -348,7 +339,7 @@ export function computeMobileLayout(floorCount: number, opts: LayoutOptions = {}
 
   const islandTaps = floors.map((f) => {
     const fy = f.y + f.h / 2;
-    return `M ${inverter.x} ${invPortY} H ${MOBILE_ISLAND_TRUNK_X} V ${fy} H ${f.x}`;
+    return `M ${inverter.x} ${invPortY} H ${MOBILE_ISLAND_FVE_X} V ${fy} H ${f.x}`;
   });
   const gridTaps = floors.map((f) => {
     const fy = f.y + f.h / 2;
@@ -356,18 +347,8 @@ export function computeMobileLayout(floorCount: number, opts: LayoutOptions = {}
   });
   const islandTapsGrid = floors.map((f) => {
     const fy = f.y + f.h / 2;
-    return `M ${grid.x} ${grid.y + grid.h - 30} H ${MOBILE_ISLAND_TRUNK_X} V ${fy} H ${f.x}`;
+    return `M ${grid.x} ${grid.y + grid.h - 30} H ${MOBILE_ISLAND_GRID_X} V ${fy} H ${f.x}`;
   });
-  const islandTapsMixed = {
-    inverter: floors.map((f) => {
-      const fy = f.y + f.h / 2;
-      return `M ${inverter.x} ${invPortY} H ${MOBILE_MIXED_INVERTER_X} V ${fy} H ${f.x}`;
-    }),
-    grid: floors.map((f) => {
-      const fy = f.y + f.h / 2;
-      return `M ${grid.x} ${grid.y + grid.h - 30} H ${MOBILE_MIXED_GRID_X} V ${fy} H ${f.x}`;
-    }),
-  };
 
   return {
     width: MOBILE_WIDTH,
@@ -383,6 +364,6 @@ export function computeMobileLayout(floorCount: number, opts: LayoutOptions = {}
     analysisButton,
     forecastButton,
     chargeBlock,
-    paths: { pvMppt, mpptInv, batInv, pvSolcast, gridAcIn, islandTaps, islandTapsGrid, islandTapsMixed, gridTaps },
+    paths: { pvMppt, mpptInv, batInv, pvSolcast, gridAcIn, islandTaps, islandTapsGrid, gridTaps },
   };
 }

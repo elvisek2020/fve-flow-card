@@ -5,6 +5,20 @@ text vydání na GitHubu — a ten Home Assistant / HACS ukazuje v okně aktuali
 
 Nejnovější verze je nahoře.
 
+## v2.7.1 — 2026-11-30
+
+### 🎨 Vzhled
+
+- **Sjednocené svislé linky do pater:** každý zdroj má teď svou linku na stejném
+  místě ve všech režimech.
+  - Linka ze sítě do okruhů FVE pater má od pater stejný odstup jako síťová
+    linka vpravo.
+  - Na počítači vede linka z měniče v půli mezi měničem a patry, na mobilu vně
+    u levého okraje.
+
+> [!TIP]
+> Po aktualizaci obnov stránku bez cache.
+
 ## v2.7.0 — 2026-11-30
 
 ### ✨ Novinky
