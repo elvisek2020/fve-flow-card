@@ -297,6 +297,7 @@ const FLOOR_SCHEMA = [
       { name: 'island_name', selector: TEXT, custom_label: 'Vlastní název FVE' },
       { name: 'island_power', selector: ENTITY },
       { name: 'island_energy', selector: ENTITY },
+      { name: 'island_switchable', selector: BOOL, default: true },
     ],
   },
 ];
@@ -382,6 +383,7 @@ const LABELS: Record<string, string> = {
   island_name: 'Vlastní název FVE',
   island_power: 'Výkon z FVE (W)',
   island_energy: 'Energie z FVE (kWh)',
+  island_switchable: 'Okruh FVE lze přepnout na síť',
 };
 
 /**
@@ -402,6 +404,8 @@ const HELPERS: Record<string, string> = {
     'Automaticky: když patra berou z okruhů FVE výrazně víc, než dává měnič (víc než 1,3 × výkon měniče + 100 W), jedou ze sítě; změna platí po 90 s. Ze sítě: linky do okruhů FVE vedou z boxu sítě, měnič do pater nic nedává.',
   floors_source_entity:
     'Entita přepínače okruhů (binary_sensor nebo input_select): on / grid / síť = ze sítě, off / fve = z měniče. V automatickém režimu má přednost před odhadem z výkonů.',
+  island_switchable:
+    'Vypni, když okruh FVE tohoto patra zůstává na měniči i po přepnutí ostatních pater na síť. Patro se pak kreslí vždy z měniče a jeho výkon se v automatickém odhadu odečte od měniče.',
   sparklines: 'Malá křivka trendu za poslední hodinu v pravém horním rohu uzlů FVE, baterie (SoC), měnič a síť. Data se tahají z historie HA a obnovují se každých 5 minut.',
   capacity: 'Entita v kWh, Wh nebo Ah (Ah se přepočte přes jmenovité napětí níže). Potřebná pro prognózu, Analýzu a pruh energie.',
   nominal_voltage:

@@ -361,6 +361,7 @@ floors:
     grid_power: sensor.0np_grid_ac_out_vykon   # nepovinné, jinak součet fází
     grid_energy: sensor.0np_grid_ac_out_energie
     island_power: sensor.0np_fve_ac_out_vykon  # výkon z FVE na patře
+    island_switchable: true                    # okruh FVE jde přepnout na síť (false = vždy z měniče)
     phase_a_entity: sensor.0np_grid_ac_out_l1
     phase_a_name: Pračka                       # vlastní název zásuvky/spotřebiče
     phase_a_icon: mdi:washing-machine
@@ -449,6 +450,11 @@ Poznámky:
   `fve` / `grid` stav pevně nastaví. Entita `floors_source_entity` (on / grid /
   síť = ze sítě, off / fve = z měniče) má v režimu `auto` přednost před odhadem.
   Okno Analýza zatím `island_power` počítá vždy jako FVE.
+  - **Patro, jehož okruh FVE zůstává na měniči** (např. zahradní domek), nastav
+    `island_switchable: false` (v editoru patra *Okruh FVE lze přepnout na síť*).
+    Kreslí se pak vždy z měniče, ve všech režimech. Do odhadu `auto` se nepočítá a
+    jeho výkon se odečte od výkonu měniče. Když část pater jede ze sítě a část
+    z měniče, má každý zdroj vlastní svislou linku.
 - **Fáze bez vlastního názvu** se zobrazí jako L1/L2/L3 s ikonou `mdi:flash`.
 - **Nedostupné entity** (`unavailable` / `unknown`) se zobrazí jako „—" a baterie
   zešedne — nevypadají jako 0 W / 0 %. Mini karta pak gauge vykreslí bez ručičky.

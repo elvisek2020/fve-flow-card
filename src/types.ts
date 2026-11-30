@@ -235,6 +235,11 @@ export interface FloorConfig {
   island_energy?: string;
   /** Vlastní název FVE chipu na patře (default „FVE"). */
   island_name?: string;
+  /**
+   * Okruh FVE patra jde přepnout na síť (default true). false = okruh jede vždy
+   * z měniče a nepočítá se do automatického odhadu (`options.floors_source`).
+   */
+  island_switchable?: boolean;
   phase_a_entity?: string;
   phase_a_name?: string;
   phase_a_icon?: string;

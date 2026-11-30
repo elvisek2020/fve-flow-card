@@ -32,6 +32,7 @@ import { openForecastDialog } from './forecast-dialog';
 import {
   floorSourceFromState,
   floorSourceHint,
+  isSwitchable,
   stepFloorSource,
   type FloorSource,
   type FloorSourceState,
@@ -150,16 +151,27 @@ export class FveFlowCard extends LitElement {
     if (changed.has('hass')) this._stepFloorSource();
   }
 
-  /** Odhad zdroje pater: součet `island_power` pater proti výkonu měniče. */
+  /**
+   * Odhad zdroje pater: součet `island_power` přepínatelných pater proti výkonu
+   * měniče. Patra, která jedou vždy z měniče (`island_switchable: false`), se od
+   * měniče odečtou.
+   */
   private _stepFloorSource(): void {
     const cfg = this._config;
     const hass = this.hass;
     if (!cfg || !hass) return;
-    const ids = (cfg.floors ?? []).map((f) => f.island_power).filter((id): id is string => !!id && hasNum(hass, id));
+    const sumW = (floors: FloorConfig[]) =>
+      floors.reduce((sum, f) => sum + (f.island_power && hasNum(hass, f.island_power) ? toNum(hass, f.island_power) : 0), 0);
+    const floors = cfg.floors ?? [];
+    const switchable = floors.filter((f) => isSwitchable(f));
     const invId = hasNum(hass, cfg.inverter?.load_power) ? cfg.inverter?.load_power : cfg.inverter?.power;
-    if (!ids.length || !hasNum(hass, invId)) return;
-    const floorsW = ids.reduce((sum, id) => sum + toNum(hass, id), 0);
-    this._floorSourceAuto = stepFloorSource(this._floorSourceAuto, floorSourceHint(floorsW, toNum(hass, invId)), Date.now());
+    if (!switchable.some((f) => f.island_power && hasNum(hass, f.island_power)) || !hasNum(hass, invId)) return;
+    const inverterW = toNum(hass, invId) - sumW(floors.filter((f) => !isSwitchable(f)));
+    this._floorSourceAuto = stepFloorSource(
+      this._floorSourceAuto,
+      floorSourceHint(sumW(switchable), inverterW),
+      Date.now(),
+    );
   }
 
   /** Odkud jedou okruhy FVE pater: volba v konfiguraci, entita přepínače, jinak odhad z výkonů. */
@@ -1030,16 +1042,24 @@ export class FveFlowCard extends LitElement {
 
     const flow = (id: string, d: string, extra: Partial<FlowOptions> & { power: number; color: string }) =>
       renderFlow(id, d, { ...base, reverse: false, hidden: false, ...extra });
-    // Okruhy FVE pater přepnuté na síť: tok do nich vede ze sítě, měnič do pater nic nedává.
+    // Okruhy FVE pater přepnuté na síť: tok do nich vede ze sítě, měnič do nich nic
+    // nedává. Patra s `island_switchable: false` jedou z měniče vždy.
     const floorsFromGrid = this._floorSource() === 'grid';
+    const fromGrid = (f: FloorConfig) => floorsFromGrid && isSwitchable(f);
+    // Část pater ze sítě a část z měniče: každý zdroj má vlastní svislou dráhu.
+    const mixed = floorsFromGrid && floors.some((f) => isSwitchable(f)) && floors.some((f) => !isSwitchable(f));
+    const islandPath = (f: FloorConfig, i: number) =>
+      mixed
+        ? (fromGrid(f) ? layout.paths.islandTapsMixed.grid : layout.paths.islandTapsMixed.inverter)[i]
+        : (fromGrid(f) ? layout.paths.islandTapsGrid : layout.paths.islandTaps)[i];
     const islandP = (f: FloorConfig) =>
       f.island_power && hasNum(this.hass, f.island_power)
         ? toNum(this.hass, f.island_power)
-        : floorsFromGrid
+        : fromGrid(f)
           ? 0
           : islandTotal;
-    const islandDot = (i: number) =>
-      floorsFromGrid ? FLOOR_DOTS.grid[i % FLOOR_DOTS.grid.length] : FLOOR_DOTS.island[i % FLOOR_DOTS.island.length];
+    const islandDot = (f: FloorConfig, i: number) =>
+      fromGrid(f) ? FLOOR_DOTS.grid[i % FLOOR_DOTS.grid.length] : FLOOR_DOTS.island[i % FLOOR_DOTS.island.length];
 
     return html`
       <ha-card>
@@ -1084,14 +1104,14 @@ export class FveFlowCard extends LitElement {
                 color: C.grid,
               })
             : nothing}
-          ${(floorsFromGrid ? layout.paths.islandTapsGrid : layout.paths.islandTaps).map((d, i) => {
+          ${layout.paths.islandTaps.map((_, i) => {
             // Layout drží min. 1 slot patra — bez nakonfigurovaného patra žádný tok.
             const f = floors[i];
             if (!f) return nothing;
-            return flow(`island-${i}`, d, {
+            return flow(`island-${i}`, islandPath(f, i), {
               power: islandP(f),
-              color: floorsFromGrid ? C.grid : C.island,
-              dotColor: islandDot(i),
+              color: fromGrid(f) ? C.grid : C.island,
+              dotColor: islandDot(f, i),
             });
           })}
           ${layout.paths.gridTaps.map((d, i) => {
@@ -1117,13 +1137,13 @@ export class FveFlowCard extends LitElement {
           ${layout.backButton ? this._backButton(layout.backButton) : nothing}
           ${this._nodeSolcast(layout.solcast)}
           ${this._nodeGrid(layout.grid, gridTotal, gridKnown)}
-          ${layout.floors.map((r, i) => (floors[i] ? this._nodeFloor(r, floors[i], floorsFromGrid) : nothing))}
+          ${layout.floors.map((r, i) => (floors[i] ? this._nodeFloor(r, floors[i], fromGrid(floors[i])) : nothing))}
           ${layout.floors.map((r, i) => {
             // Okraj patra jemně zapulzuje barvou tečky, která do něj právě dorazila.
             const f = floors[i];
             if (!f) return nothing;
             return svg`
-              ${this._arrivalPulse(r, islandP(f), islandDot(i))}
+              ${this._arrivalPulse(r, islandP(f), islandDot(f, i))}
               ${this._floorHasGrid(f)
                 ? this._arrivalPulse(r, this._floorGridPower(f), FLOOR_DOTS.grid[i % FLOOR_DOTS.grid.length])
                 : nothing}`;

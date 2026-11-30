@@ -49,3 +49,8 @@ export function floorSourceFromState(state: string | undefined): FloorSource | n
   if (['off', 'fve', 'island', 'ostrov', 'false', '0'].includes(s)) return 'fve';
   return null;
 }
+
+/** Okruh FVE patra jde přepnout na síť (výchozí ano). */
+export function isSwitchable(floor: { island_switchable?: boolean }): boolean {
+  return floor.island_switchable !== false;
+}

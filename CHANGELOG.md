@@ -5,6 +5,23 @@ text vydání na GitHubu — a ten Home Assistant / HACS ukazuje v okně aktuali
 
 Nejnovější verze je nahoře.
 
+## v2.7.0 — 2026-11-30
+
+### ✨ Novinky
+
+- **Patro, jehož okruh FVE zůstává na měniči:** nová volba patra
+  `island_switchable` (v editoru patra *Okruh FVE lze přepnout na síť*, výchozí
+  zapnuto). Vypni ji u patra, jehož okruh FVE se při přepnutí ostatních pater na
+  síť nepřepíná (např. zahradní domek).
+  - Takové patro se kreslí vždy z měniče, v režimu `auto`, `fve` i `grid`.
+  - Automatický odhad počítá jen přepínatelná patra a výkon ostatních odečte od
+    výkonu měniče.
+  - Když část pater jede ze sítě a část z měniče, má každý zdroj vlastní svislou
+    linku.
+
+> [!TIP]
+> Po aktualizaci obnov stránku bez cache.
+
 ## v2.6.0 — 2026-11-30
 
 ### ✨ Novinky
