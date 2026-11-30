@@ -186,6 +186,30 @@ export async function fetchHistoryPoints(
   return out;
 }
 
+/** Textové stavy jedné entity z REST historie ([ms, stav], seřazené; první je stav na začátku). */
+export async function fetchHistoryStates(
+  hass: HomeAssistant,
+  id: string,
+  start: number,
+  end: number,
+): Promise<Array<[number, string]>> {
+  if (!hass.callApi || !id || end <= start) return [];
+  const path =
+    `history/period/${new Date(start).toISOString()}` +
+    `?filter_entity_id=${encodeURIComponent(id)}` +
+    `&end_time=${encodeURIComponent(new Date(end).toISOString())}` +
+    '&minimal_response&no_attributes';
+  const result = await withTimeout(hass.callApi('GET', path));
+  const series = Array.isArray(result) ? result[0] : null;
+  if (!Array.isArray(series)) return [];
+  const out: Array<[number, string]> = [];
+  for (const item of series as Array<{ state?: string; last_changed?: string; last_updated?: string }>) {
+    const t = Date.parse(item?.last_changed ?? item?.last_updated ?? '');
+    if (Number.isFinite(t) && typeof item?.state === 'string') out.push([t, item.state]);
+  }
+  return out.sort((a, b) => a[0] - b[0]);
+}
+
 /**
  * Stavy (držené do další změny) → časově vážené 5min průměry, min a max.
  * REST fallback pro entity bez dlouhodobých statistik.

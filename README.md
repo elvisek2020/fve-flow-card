@@ -449,7 +449,7 @@ Poznámky:
   výkonech (patra i měnič pod 150 W) a v pásmu mezi prahy drží poslední stav.
   `fve` / `grid` stav pevně nastaví. Entita `floors_source_entity` (on / grid /
   síť = ze sítě, off / fve = z měniče) má v režimu `auto` přednost před odhadem.
-  Okno Analýza zatím `island_power` počítá vždy jako FVE.
+  Okno Analýza podle toho dělí energii okruhů FVE pater (viz *Okno Analýza*).
   - **Patro, jehož okruh FVE zůstává na měniči** (např. zahradní domek), nastav
     `island_switchable: false` (v editoru patra *Okruh FVE lze přepnout na síť*).
     Kreslí se pak vždy z měniče, ve všech režimech. Do odhadu `auto` se nepočítá a
@@ -531,6 +531,16 @@ U **24 h** se plnění predikce Solcast počítá jen za dnešní část okna
 - **Patra** — tokový diagram FVE (měnič) a síť → patra + **Neměřeno**
   (hlavní dodávka − součet pater) a tabulka FVE / síť / celkem / podíl.
   Když patra naměří víc než hlavní měřák, okno upozorní na nesoulad měřáků.
+  - **Okruhy FVE pater ze sítě:** energie okruhů FVE (`island_power` /
+    `island_energy`) přepínatelných pater, která jela ze sítě, se počítá do
+    sloupce Síť („z toho FVE“) a do Neměřeno sítě, ne do FVE. Kdy jely ze sítě,
+    se určuje po hodinách: z historie `floors_source_entity`, jinak stejným
+    pravidlem jako živá karta z hodinových průměrů výkonu pater a měniče (mezi
+    prahy drží předchozí hodinu). Pevná volba `floors_source: fve | grid` platí
+    zpětně pro celé zobrazené období, okno na to upozorní. Patra
+    s `island_switchable: false` zůstávají FVE. Součty *Z FVE* a *Ze sítě* berou
+    měnič a hlavní přípojku, ty se tím nemění. U *Ze sítě* je navíc „z toho
+    okruhy FVE“.
 - **FVE a predikce** — skutečná výroba vs. Solcast (`detailedForecast`, p50
   a pásmo p10–p90), plnění predikce, doba s plnou baterií a odhad možné
   nevyužité výroby (predikce − skutečnost v době, kdy SoC ≥ `full_soc_pct`).

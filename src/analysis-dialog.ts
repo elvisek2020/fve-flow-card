@@ -431,6 +431,7 @@ export class FveFlowAnalysisDialog extends LitElement {
   private _cardSources(d: AnalysisData): TemplateResult {
     const fShare = d.house && d.fveSolar != null ? d.fveSolar / d.house : null;
     const gShare = d.house && d.grid.total != null ? d.grid.total / d.house : null;
+    const islandGrid = d.islandGrid?.total ?? 0;
     const s = d.series;
     const chart = s
       ? this._chart(
@@ -489,7 +490,18 @@ export class FveFlowAnalysisDialog extends LitElement {
           fShare != null ? `${fmtPct(fShare)} spotřeby` : undefined,
         )}
         ${d.gridConfigured
-          ? this._kpi('Ze sítě', fmtQ(d.grid), C.grid, this._srcTitle(d.grid), gShare != null ? `${fmtPct(gShare)} spotřeby` : undefined)
+          ? this._kpi(
+              'Ze sítě',
+              fmtQ(d.grid),
+              C.grid,
+              this._srcTitle(d.grid),
+              [
+                gShare != null ? `${fmtPct(gShare)} spotřeby` : '',
+                islandGrid > 0.005 ? `z toho okruhy FVE ${fmtKwh(islandGrid)}` : '',
+              ]
+                .filter(Boolean)
+                .join(' · ') || undefined,
+            )
           : nothing}
         ${this._kpi('Soběstačnost', fmtPct(d.selfSufficiency), C.ok)}
         ${d.acIn.total
@@ -534,8 +546,16 @@ export class FveFlowAnalysisDialog extends LitElement {
       });
       if (f.fve != null)
         links.push({ source: 'fve', target: `f${i}`, value: f.fve, title: `FVE → ${f.name} · ${formatEnergy(f.fve)}${pctOf(f.fve, d.fve.total)}` });
-      if (f.grid != null)
-        links.push({ source: 'grid', target: `f${i}`, value: f.grid, title: `Síť → ${f.name} · ${formatEnergy(f.grid)}${pctOf(f.grid, d.grid.total)}` });
+      // Okruh FVE, který jel ze sítě, teče do patra ze sítě.
+      const fg = f.fveGrid ?? 0;
+      const gridIn = (f.grid ?? 0) + fg;
+      if (f.grid != null || fg > 0.005)
+        links.push({
+          source: 'grid',
+          target: `f${i}`,
+          value: gridIn,
+          title: `Síť → ${f.name} · ${formatEnergy(gridIn)}${pctOf(gridIn, d.grid.total)}${fg > 0.005 ? ` (z toho okruh FVE ${formatEnergy(fg)})` : ''}`,
+        });
     });
     const acIn = d.acIn.total ?? 0;
     if (acIn > 0 && d.gridConfigured) {
@@ -575,7 +595,16 @@ export class FveFlowAnalysisDialog extends LitElement {
             (f) => html`<tr>
               <td>${f.name}</td>
               <td style="color:${C.island}">${f.hasFve ? fmtKwh(f.fve) : ''}</td>
-              <td style="color:${C.grid}">${f.hasGrid ? fmtKwh(f.grid) : ''}</td>
+              <td
+                style="color:${C.grid}"
+                title=${(f.fveGrid ?? 0) > 0.005 ? `Z toho okruh FVE ze sítě ${formatEnergy(f.fveGrid!)}` : ''}
+              >
+                ${(f.fveGrid ?? 0) > 0.005
+                  ? html`${fmtKwh((f.grid ?? 0) + f.fveGrid!)}<span class="cell-sub">z toho FVE ${fmtKwh(f.fveGrid)}</span>`
+                  : f.hasGrid
+                    ? fmtKwh(f.grid)
+                    : ''}
+              </td>
               <td>${f.approx && f.total != null ? '≈ ' : ''}${fmtKwh(f.total)}</td>
               <td>${fmtPct(f.share)}</td>
             </tr>`,
@@ -601,6 +630,7 @@ export class FveFlowAnalysisDialog extends LitElement {
         </tbody>
       </table>
       ${mismatch.length ? html`<p class="warn">Nesoulad měřáků — ${mismatch.join('; ')}.</p>` : nothing}
+      ${this._islandGridNote(d)}
       ${floorsPartial
         ? html`<p class="note">
             Neměřeno a nesoulad jen za dny, kdy mají data hlavní měřák i všechna patra
@@ -608,6 +638,23 @@ export class FveFlowAnalysisDialog extends LitElement {
           </p>`
         : nothing}
     </article>`;
+  }
+
+  /** Poznámka, jak se určilo, kdy okruhy FVE pater jely ze sítě. */
+  private _islandGridNote(d: AnalysisData): TemplateResult | typeof nothing {
+    const ig = d.islandGrid;
+    if (!ig) return nothing;
+    if (ig.method === 'fixed') {
+      return html`<p class="note">
+        Okruhy FVE pater jsou podle pevné volby karty (<code>floors_source: ${ig.fixed}</code>) za celé
+        období počítané ${ig.fixed === 'grid' ? 'jako odběr ze sítě' : 'jako FVE'}, i za dny, kdy jely jinak.
+      </p>`;
+    }
+    if ((ig.total ?? 0) <= 0.005) return nothing;
+    return html`<p class="note">
+      Okruhy FVE pater jely část období ze sítě: ${formatEnergy(ig.total!)} je ve sloupci Síť, ne ve FVE
+      (${ig.method === 'entity' ? 'podle historie přepínače okruhů' : 'odhad po hodinách z výkonu pater a měniče'}).
+    </p>`;
   }
 
   /** 3 — FVE a predikce Solcast. */
@@ -1550,6 +1597,12 @@ export class FveFlowAnalysisDialog extends LitElement {
     }
     .muted-row td {
       color: rgba(226, 240, 248, 0.5);
+    }
+    .cell-sub {
+      display: block;
+      color: rgba(226, 240, 248, 0.5);
+      font-size: 11px;
+      line-height: 14px;
     }
     .muted {
       color: rgba(226, 240, 248, 0.5);

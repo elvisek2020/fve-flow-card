@@ -11,6 +11,7 @@ import {
   addSlots,
   fetchFineRows,
   fetchHistoryPoints,
+  fetchHistoryStates,
   fetchStats,
   integrateRows,
   meterByDay,
@@ -21,6 +22,8 @@ import {
   type Slots,
   type StatRow,
 } from './analysis-stats';
+import { isSwitchable } from './floor-source';
+import { splitIslandByDay } from './island-split';
 
 export type AnalysisPeriod = 'last24h' | 'today' | 'yesterday' | 'week' | 'd14' | 'month' | 'd60' | 'd90';
 
@@ -132,6 +135,21 @@ interface FloorPlan {
   grid: Candidate[];
 }
 
+/**
+ * Odkud jely okruhy FVE pater (`island_power`): pevná volba karty pro celé
+ * období, jinak historie entity přepínače, jinak odhad po hodinách z výkonů.
+ */
+export interface FloorSourcePlan {
+  mode: 'auto' | 'fve' | 'grid';
+  entity?: string;
+  /** Po patrech: okruh FVE jde přepnout na síť. */
+  switchable: boolean[];
+  /** Po patrech: výkon okruhu FVE (W). */
+  islandPower: Array<string | undefined>;
+  /** Výkon měniče (W). */
+  inverter?: string;
+}
+
 export interface AnalysisPlan {
   fve: Candidate[];
   grid: Candidate[];
@@ -148,6 +166,8 @@ export interface AnalysisPlan {
   /** Index patra, jehož měření sítě napájí AC IN (odběr AC IN se od něj odečte). */
   acInFloor: number | null;
   floors: FloorPlan[];
+  /** Null = žádné přepínatelné patro s okruhem FVE (nic se nedělí). */
+  floorSource: FloorSourcePlan | null;
   fveConfigured: boolean;
   gridConfigured: boolean;
   chart: { pv?: string; battery?: string; ac?: string; acIn?: string; acInDc?: string; grid: string[]; soc?: string };
@@ -234,6 +254,11 @@ export function buildPlan(cfg: FveFlowCardConfig): AnalysisPlan {
   if (acId) phases.push({ label: 'FVE (měnič)', ids: [acId] });
 
   const fve = [...meter(inv.energy_today, true), ...integral([acId])];
+  const cfgFloors = cfg.floors ?? [];
+  const switchable = cfgFloors.map(
+    (f) => isSwitchable(f) && !!(clean(f.island_power) || clean(f.island_energy)),
+  );
+  const fixedSource = cfg.options?.floors_source;
   const grid = [...meter(g.energy_total, false), ...meter(g.energy_today, true), ...integral(gridPowerIds)];
 
   return {
@@ -256,6 +281,15 @@ export function buildPlan(cfg: FveFlowCardConfig): AnalysisPlan {
       return i >= 0 ? i : null;
     })() : null,
     floors,
+    floorSource: switchable.some(Boolean)
+      ? {
+          mode: fixedSource === 'fve' || fixedSource === 'grid' ? fixedSource : 'auto',
+          entity: clean(cfg.options?.floors_source_entity),
+          switchable,
+          islandPower: cfgFloors.map((f) => clean(f.island_power)),
+          inverter: acId,
+        }
+      : null,
     fveConfigured: fve.length > 0 || floors.some((f) => f.fve.length),
     gridConfigured: grid.length > 0 || floors.some((f) => f.grid.length),
     chart: {
@@ -309,6 +343,8 @@ interface Store {
   expectedMs: number;
   /** Dny, které má veličina pokrýt (chybějící se doplní dalším zdrojem v řetězci). */
   dayKeys: string[];
+  /** Po patrech: den → podíl energie okruhu FVE ze sítě (viz `loadIslandSplit`). */
+  islandShare?: Array<Map<string, number> | null>;
 }
 
 const dayKeyOf = (t: number): string => toLocalDayKey(new Date(t));
@@ -385,8 +421,33 @@ interface Resolved {
   acInPass: Quantity;
   acInPower: Quantity;
   acInDc: Quantity;
-  floors: Array<{ fve: Quantity | null; grid: Quantity | null }>;
+  /** `fveGrid` = energie okruhu FVE patra, která šla ze sítě (z `fve` je odečtená). */
+  floors: Array<{ fve: Quantity | null; grid: Quantity | null; fveGrid: Quantity | null }>;
   pendingPower: string[];
+}
+
+/** Rozdělí energii okruhu FVE patra po dnech: podíl `share` šel ze sítě. */
+function splitIsland(q: Quantity, share: Map<string, number>): { fve: Quantity; fveGrid: Quantity } {
+  const fve = new Map<string, number>();
+  const grid = new Map<string, number>();
+  for (const [k, v] of q.byDay) {
+    const s = Math.min(1, Math.max(0, share.get(k) ?? 0));
+    fve.set(k, v * (1 - s));
+    grid.set(k, v * s);
+  }
+  return {
+    fve: { ...q, byDay: fve, total: sumMap(fve) },
+    fveGrid: { ...q, byDay: grid, total: sumMap(grid), fromFloors: undefined },
+  };
+}
+
+/** Odběr patra ze sítě včetně okruhu FVE ze sítě (pro součet pater a Neměřeno). */
+function withIslandGrid(grid: Quantity | null, fveGrid: Quantity | null): Quantity | null {
+  if (!fveGrid || fveGrid.total == null) return grid;
+  if (!grid) return fveGrid;
+  const byDay = new Map(grid.byDay);
+  for (const [k, v] of fveGrid.byDay) byDay.set(k, (byDay.get(k) ?? 0) + v);
+  return { ...grid, byDay, total: sumMap(byDay), approx: grid.approx || fveGrid.approx };
 }
 
 function resolveChain(
@@ -427,12 +488,17 @@ function resolveChain(
 function resolveAll(plan: AnalysisPlan, st: Store): Resolved {
   const pending = new Set<string>();
   const noFloors = () => null;
-  const floors = plan.floors.map((f) => ({
-    fve: f.fve.length ? resolveChain(f.fve, st, noFloors, pending) : null,
-    grid: f.grid.length ? resolveChain(f.grid, st, noFloors, pending) : null,
-  }));
+  const floors = plan.floors.map((f, i) => {
+    const fve = f.fve.length ? resolveChain(f.fve, st, noFloors, pending) : null;
+    const grid = f.grid.length ? resolveChain(f.grid, st, noFloors, pending) : null;
+    const share = st.islandShare?.[i];
+    if (!fve || fve.total == null || !share) return { fve, grid, fveGrid: null };
+    return { ...splitIsland(fve, share), grid };
+  });
   const floorParts = (part: 'fve' | 'grid'): Quantity[] | null => {
-    const list = floors.map((f) => f[part]).filter((q): q is Quantity => q != null);
+    const list = floors
+      .map((f) => (part === 'grid' ? withIslandGrid(f.grid, f.fveGrid) : f.fve))
+      .filter((q): q is Quantity => q != null);
     return list.length ? list : null;
   };
   return {
@@ -552,8 +618,14 @@ async function fetchDayAhead(
 
 export interface FloorResult {
   name: string;
+  /** Okruh FVE z měniče (bez části, která jela ze sítě). */
   fve: number | null;
+  /** Síťové okruhy patra (bez AC IN, viz `ac_in.floor`). */
   grid: number | null;
+  /** Síťové okruhy před odečtením AC IN (pro dnešní sloupec vícedenního období). */
+  gridRaw: number | null;
+  /** Okruh FVE, který jel ze sítě (je i v odběru ze sítě). */
+  fveGrid: number | null;
   hasFve: boolean;
   hasGrid: boolean;
   total: number | null;
@@ -796,6 +868,8 @@ export interface AnalysisData {
   gridConfigured: boolean;
   gridName: string;
   floors: FloorResult[];
+  /** Okruhy FVE pater ze sítě: součet a jak se zdroj určil. Null = nic se nedělí. */
+  islandGrid: IslandGridInfo | null;
   house: number | null;
   selfSufficiency: number | null;
   unmeasured: { fve: number | null; grid: number | null };
@@ -837,6 +911,13 @@ export interface AnalysisData {
   minSocPct: number;
   fullSocPct: number;
   capacityKwh: number;
+}
+
+export interface IslandGridInfo {
+  total: number | null;
+  /** auto = odhad po hodinách z výkonů, entity = historie přepínače, fixed = pevná volba karty. */
+  method: 'auto' | 'entity' | 'fixed';
+  fixed?: 'fve' | 'grid';
 }
 
 export interface AnalysisContext {
@@ -910,6 +991,54 @@ function fullSpans(grid: SlotGrid, socMax: Slots, fullSoc: number): Array<{ from
   return spans;
 }
 
+/**
+ * Podíl energie okruhů FVE pater ze sítě po dnech v [start, end). Pevná volba
+ * `floors_source` platí pro celé období, jinak historie entity přepínače
+ * a záložně odhad po hodinách z výkonů (pravidlo živé karty).
+ */
+async function loadIslandSplit(
+  hass: HomeAssistant,
+  plan: AnalysisPlan,
+  start: number,
+  end: number,
+  dayKeys: string[],
+  warnings: string[],
+): Promise<{ share: Array<Map<string, number> | null>; method: IslandGridInfo['method']; fixed?: 'fve' | 'grid' } | null> {
+  const fs = plan.floorSource;
+  if (!fs || end <= start) return null;
+  if (fs.mode !== 'auto') {
+    const v = fs.mode === 'grid' ? 1 : 0;
+    return {
+      share: fs.switchable.map((sw) => (sw ? new Map(dayKeys.map((k) => [k, v])) : null)),
+      method: 'fixed',
+      fixed: fs.mode,
+    };
+  }
+  // Den předem: stav odhadu na začátku období (mezi prahy drží předchozí hodinu).
+  const warmup = start - 24 * HOUR_MS;
+  const ids = [...fs.islandPower, fs.inverter].filter((x): x is string => !!x);
+  const empty = { rows: new Map() as RowMap, usedHourly: new Set<string>() };
+  const [power, states] = await Promise.all([
+    safe(fetchFineRows(hass, ids, warmup, end, ['mean']), empty, warnings, 'Statistiky okruhů FVE pater'),
+    fs.entity
+      ? safe(fetchHistoryStates(hass, fs.entity, warmup, end), [] as Array<[number, string]>, warnings, 'Historie přepínače okruhů pater')
+      : Promise.resolve(undefined),
+  ]);
+  const result = splitIslandByDay({
+    start,
+    end,
+    warmup,
+    floors: fs.switchable.map((sw, i) => ({
+      switchable: sw,
+      rows: fs.islandPower[i] ? power.rows.get(fs.islandPower[i]!) : undefined,
+    })),
+    inverter: fs.inverter ? power.rows.get(fs.inverter) : undefined,
+    states: states?.length ? states : undefined,
+    dayKeyOf,
+  });
+  return { share: result.share, method: states?.length ? 'entity' : 'auto' };
+}
+
 /** Jeden den (Dnes / Včera): 5min statistiky, průběh dne, predikce a nevyužitá výroba. */
 export async function loadDay(ctx: AnalysisContext, range: PeriodRange): Promise<AnalysisData> {
   const { hass, plan } = ctx;
@@ -923,9 +1052,11 @@ export async function loadDay(ctx: AnalysisContext, range: PeriodRange): Promise
   ];
   const mIds = meterIds(plan);
   const empty = { rows: new Map() as RowMap, usedHourly: new Set<string>() };
-  const [meters, power] = await Promise.all([
+  const dayKeys = range.days.map((x) => x.key);
+  const [meters, power, island] = await Promise.all([
     safe(fetchFineRows(hass, mIds, range.start, range.end, ['change']), empty, warnings, 'Statistiky měřáků'),
     safe(fetchFineRows(hass, chartIds, range.start, range.end, ['mean', 'min', 'max']), empty, warnings, 'Statistiky výkonů'),
+    loadIslandSplit(hass, plan, range.start, range.end, dayKeys, warnings),
   ]);
 
   // Entity bez dlouhodobých statistik: průběh dne z REST historie.
@@ -953,7 +1084,8 @@ export async function loadDay(ctx: AnalysisContext, range: PeriodRange): Promise
     fetchedMeters: new Set(mIds),
     fetchedPower: new Set(chartIds),
     expectedMs: Math.max(1, (asOf ?? range.end) - range.start),
-    dayKeys: range.days.map((x) => x.key),
+    dayKeys,
+    islandShare: island?.share,
   };
   const res = await resolveWithFetch(ctx, st, (ids) =>
     safe(fetchFineRows(hass, ids, range.start, range.end, ['mean']), empty, warnings, 'Statistiky výkonů'),
@@ -1031,6 +1163,7 @@ export async function loadDay(ctx: AnalysisContext, range: PeriodRange): Promise
 
   const soc = socRange(plan.chart.soc ? power.rows.get(plan.chart.soc) : undefined);
   return derive(ctx, range, res, {
+    island,
     phaseLoad: computePhaseLoad(plan, power.rows, power.usedHourly, grid),
     pvHeatmap: await loadPvHeatmap(hass, plan, range, warnings),
     asOf,
@@ -1067,7 +1200,8 @@ export async function loadRange(
   const batteryIds = plan.chart.battery ? [plan.chart.battery] : [];
   const empty = { rows: new Map() as RowMap, usedHourly: new Set<string>() };
   const phaseIds = [...new Set(plan.phases.flatMap((p) => p.ids))];
-  const [meters, socRows, battery, dayAhead, phaseRows] = await Promise.all([
+  const pastKeys = range.days.slice(0, -1).map((d) => d.key);
+  const [meters, socRows, battery, dayAhead, phaseRows, island] = await Promise.all([
     safe(fetchStats(hass, mIds, range.start, todayStart, 'day', ['change', 'state']), new Map() as RowMap, warnings, 'Denní statistiky'),
     safe(
       fetchStats(hass, plan.chart.soc ? [plan.chart.soc] : [], range.start, todayStart, 'day', ['min', 'max']),
@@ -1078,6 +1212,7 @@ export async function loadRange(
     safe(fetchFineRows(hass, batteryIds, range.start, todayStart, ['mean']), empty, warnings, 'Statistiky baterie'),
     safe(fetchDayAhead(hass, plan, range.days), new Map<string, number>(), warnings, 'Historie predikce Solcast'),
     safe(fetchFineRows(hass, phaseIds, range.start, todayStart, ['mean', 'max']), empty, warnings, 'Statistiky fází'),
+    loadIslandSplit(hass, plan, range.start, todayStart, pastKeys, warnings),
   ]);
   const st: Store = {
     dayRows: true,
@@ -1087,7 +1222,8 @@ export async function loadRange(
     fetchedMeters: new Set(mIds),
     fetchedPower: new Set(batteryIds),
     expectedMs: Math.max(1, todayStart - range.start),
-    dayKeys: range.days.slice(0, -1).map((d) => d.key),
+    dayKeys: pastKeys,
+    islandShare: island?.share,
   };
   const past = await resolveWithFetch(ctx, st, (ids) =>
     safe(fetchFineRows(hass, ids, range.start, todayStart, ['mean']), empty, warnings, 'Statistiky výkonů'),
@@ -1100,7 +1236,6 @@ export async function loadRange(
     warnings.push('Data za dnešek se nepodařilo načíst.');
   }
   const todayKey = range.days[range.days.length - 1].key;
-  const pastKeys = range.days.slice(0, -1).map((d) => d.key);
   const merge = (q: Quantity, t: Quantity | undefined): Quantity => {
     if (q.source === 'none' && (!t || t.total == null)) return none();
     const byDay = new Map(q.byDay);
@@ -1126,10 +1261,15 @@ export async function loadRange(
     acInPass: merge(past.acInPass, today?.acIn.passQ),
     acInPower: merge(past.acInPower, today?.acIn.powerQ),
     acInDc: merge(past.acInDc, today?.acIn.dcQ),
-    floors: past.floors.map((f, i) => ({
-      fve: f.fve ? merge(f.fve, today ? floorQuantity(today, i, 'fve') : undefined) : null,
-      grid: f.grid ? merge(f.grid, today ? floorQuantity(today, i, 'grid') : undefined) : null,
-    })),
+    floors: past.floors.map((f, i) => {
+      const todayFveGrid = today ? floorQuantity(today, i, 'fveGrid') : undefined;
+      return {
+        fve: f.fve ? merge(f.fve, today ? floorQuantity(today, i, 'fve') : undefined) : null,
+        // Dnešek před odečtením AC IN — derive ho odečte za celé období.
+        grid: f.grid ? merge(f.grid, today ? floorQuantity(today, i, 'gridRaw') : undefined) : null,
+        fveGrid: f.fveGrid || todayFveGrid ? merge(f.fveGrid ?? none(), todayFveGrid) : null,
+      };
+    }),
     pendingPower: [],
   };
   const missingDays = pastKeys.filter((k) => !res.pv.byDay.has(k) && !res.fve.byDay.has(k)).length;
@@ -1169,7 +1309,10 @@ export async function loadRange(
   }
   const pastForecast = pastKeys.reduce((s, k) => s + (dayAhead.get(k) ?? 0), 0);
 
+  // Způsob určení zdroje: dnešek (loadDay) a minulé dny mají stejný plán.
+  const islandInfo = island ?? (today?.islandGrid ? { share: [], method: today.islandGrid.method, fixed: today.islandGrid.fixed } : null);
   return derive(ctx, range, res, {
+    island: islandInfo,
     phaseLoad: mergePhaseLoad(computePhaseLoad(plan, phaseRows.rows, phaseRows.usedHourly), today?.phaseLoad, todayKey),
     pvHeatmap: await loadPvHeatmap(hass, plan, range, warnings),
     asOf: today?.asOf ?? null,
@@ -1191,7 +1334,7 @@ export async function loadRange(
 }
 
 /** Veličina patra z hotových dat (pro dnešní sloupec vícedenního období). */
-function floorQuantity(d: AnalysisData, i: number, part: 'fve' | 'grid'): Quantity | undefined {
+function floorQuantity(d: AnalysisData, i: number, part: 'fve' | 'gridRaw' | 'fveGrid'): Quantity | undefined {
   const f = d.floors[i];
   const v = f?.[part];
   if (v == null) return undefined;
@@ -1199,6 +1342,7 @@ function floorQuantity(d: AnalysisData, i: number, part: 'fve' | 'grid'): Quanti
 }
 
 interface DeriveExtra {
+  island: { method: IslandGridInfo['method']; fixed?: 'fve' | 'grid' } | null;
   phaseLoad: PhaseLoad | null;
   pvHeatmap: PvHeatmap | null;
   asOf: number | null;
@@ -1273,6 +1417,7 @@ function derive(ctx: AnalysisContext, range: PeriodRange, resolved: Resolved, x:
   const house =
     configured.some((v) => v == null) || (fveSolar == null && grid == null) ? null : (fveSolar ?? 0) + (grid ?? 0);
   // Patro, přes jehož měření je AC IN napájený: odběr AC IN od něj odečíst (ukáže se zvlášť).
+  const gridRaw = res.floors.map((f) => f.grid?.total ?? null);
   if (plan.acInFloor != null && ac.total.size) {
     const f = res.floors[plan.acInFloor];
     if (f?.grid) {
@@ -1284,12 +1429,15 @@ function derive(ctx: AnalysisContext, range: PeriodRange, resolved: Resolved, x:
     const q = res.floors[i];
     const fv = q.fve?.total ?? null;
     const gv = q.grid?.total ?? null;
-    const known = [fv, gv].filter((v): v is number => v != null);
+    const fg = q.fveGrid?.total ?? null;
+    const known = [fv, gv, fg].filter((v): v is number => v != null);
     const total = known.length ? known.reduce((s, v) => s + v, 0) : null;
     return {
       name: f.name,
       fve: fv,
       grid: gv,
+      gridRaw: gridRaw[i],
+      fveGrid: fg,
       hasFve: q.fve != null,
       hasGrid: q.grid != null,
       total,
@@ -1297,8 +1445,11 @@ function derive(ctx: AnalysisContext, range: PeriodRange, resolved: Resolved, x:
       approx: !!(q.fve?.approx || q.grid?.approx) || (q.fve != null && fv == null) || (q.grid != null && gv == null),
     };
   });
+  // Síť pater včetně okruhů FVE, které jely ze sítě (jsou v odběru hlavní přípojky).
   const partsOf = (part: 'fve' | 'grid') =>
-    res.floors.map((f) => f[part]).filter((q): q is Quantity => q != null);
+    res.floors
+      .map((f) => (part === 'grid' ? withIslandGrid(f.grid, f.fveGrid) : f.fve))
+      .filter((q): q is Quantity => q != null);
   const uf = unmeasuredOf(res.fve, partsOf('fve'));
   // AC IN Victronu je v příkonu hlavní přípojky, ale ne v patrech → z „Neměřeno“ ho odečíst.
   const gridLessAcIn: Quantity = ac.total.size
@@ -1397,6 +1548,13 @@ function derive(ctx: AnalysisContext, range: PeriodRange, resolved: Resolved, x:
     gridConfigured: plan.gridConfigured,
     gridName: plan.gridName,
     floors,
+    islandGrid: x.island
+      ? {
+          total: floors.some((f) => f.fveGrid != null) ? floors.reduce((sum, f) => sum + (f.fveGrid ?? 0), 0) : null,
+          method: x.island.method,
+          fixed: x.island.fixed,
+        }
+      : null,
     house,
     selfSufficiency: house != null && house > 0 && fveSolar != null ? fveSolar / house : null,
     unmeasured: { fve: uf.u, grid: ug.u },

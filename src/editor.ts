@@ -401,7 +401,7 @@ const HELPERS: Record<string, string> = {
   max_duration: 'Čas v sekundách, za který jedna tečka oběhne celou linku, když je výkon jen kousek nad `deadband_w` (nejpomalejší, "sotva tekoucí" pohyb).',
   animation: 'Vypnutím se pulzující tečky nekreslí vůbec — čísla, barvy a stavy uzlů se ale dál aktualizují normálně. Vhodné na slabší zařízení nebo pokud animace nechceš.',
   floors_source:
-    'Automaticky: když patra berou z okruhů FVE výrazně víc, než dává měnič (víc než 1,3 × výkon měniče + 100 W), jedou ze sítě; změna platí po 90 s. Ze sítě: linky do okruhů FVE vedou z boxu sítě, měnič do pater nic nedává.',
+    'Automaticky: když patra berou z okruhů FVE výrazně víc, než dává měnič (víc než 1,3 × výkon měniče + 100 W), jedou ze sítě; změna platí po 90 s. Ze sítě: linky do okruhů FVE vedou z boxu sítě, měnič do pater nic nedává. Analýza dělí energii okruhů po hodinách stejně; pevná volba v ní platí pro celé zobrazené období.',
   floors_source_entity:
     'Entita přepínače okruhů (binary_sensor nebo input_select): on / grid / síť = ze sítě, off / fve = z měniče. V automatickém režimu má přednost před odhadem z výkonů.',
   island_switchable:

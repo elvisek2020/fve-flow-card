@@ -5,6 +5,31 @@ text vydání na GitHubu — a ten Home Assistant / HACS ukazuje v okně aktuali
 
 Nejnovější verze je nahoře.
 
+## v2.8.0 — 2026-11-30
+
+### ✨ Novinky
+
+- **Analýza počítá okruhy FVE pater podle skutečného zdroje:** energie okruhů
+  FVE, která jela ze sítě, se v kartě *Patra* počítá do sloupce Síť („z toho
+  FVE“) a do Neměřeno sítě, ne do FVE. Odpadne tak falešný nesoulad „patra víc
+  než měnič“ i velké Neměřeno sítě.
+  - Kdy okruhy jely ze sítě, se určuje po hodinách z historie entity přepínače
+    (`floors_source_entity`). Bez ní stejným pravidlem jako živá karta,
+    z hodinových průměrů výkonu pater a měniče.
+  - Pevná volba `floors_source: fve | grid` platí zpětně pro celé zobrazené
+    období. Okno na to upozorní.
+  - Patra s `island_switchable: false` zůstávají FVE.
+  - KPI *Ze sítě* ukazuje navíc „z toho okruhy FVE“. Součty *Z FVE* a *Ze sítě*
+    se nemění, berou měnič a hlavní přípojku.
+
+### 🐛 Opravy
+
+- Ve vícedenním období se dnešní odběr AC IN od patra `ac_in.floor`
+  neodečítá dvakrát.
+
+> [!TIP]
+> Po aktualizaci obnov stránku bez cache.
+
 ## v2.7.1 — 2026-11-30
 
 ### 🎨 Vzhled
