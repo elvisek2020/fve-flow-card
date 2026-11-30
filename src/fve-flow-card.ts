@@ -29,6 +29,13 @@ import { openConfirmDialog, openValueDialog } from './confirm-dialog';
 import { openAnalysisDialog, type FveFlowAnalysisDialog } from './analysis-dialog';
 import { C, FLOOR_DOTS, NEUTRAL } from './palette';
 import { openForecastDialog } from './forecast-dialog';
+import {
+  floorSourceFromState,
+  floorSourceHint,
+  stepFloorSource,
+  type FloorSource,
+  type FloorSourceState,
+} from './floor-source';
 import { findPlanner, PLANNER_DOMAIN, plannerDays, plannerMinSoc, type PlannerEntities } from './planner';
 import { fetchStats } from './analysis-stats';
 import {
@@ -93,6 +100,8 @@ export class FveFlowCard extends LitElement {
   /** Dnešní energie AC IN (kWh, přírůstek kumulativních čítačů od půlnoci). */
   @state() private _acInToday: { charger: number | null; pass: number | null; battery: number | null } | null = null;
   private _acInTodayKey = '';
+  /** Odhad zdroje okruhů FVE pater z výkonů (s prodlevou a hysterezí). */
+  private _floorSourceAuto: FloorSourceState | null = null;
   private _sparkEntities: string[] = [];
   private _sparkTimer?: number;
 
@@ -134,6 +143,32 @@ export class FveFlowCard extends LitElement {
     // Pohled se zavírá (navigace pryč) → zavřít i otevřené okno Analýza.
     this._analysisDialog?.close();
     this._analysisDialog = undefined;
+  }
+
+  protected willUpdate(changed: PropertyValues<this>): void {
+    super.willUpdate(changed);
+    if (changed.has('hass')) this._stepFloorSource();
+  }
+
+  /** Odhad zdroje pater: součet `island_power` pater proti výkonu měniče. */
+  private _stepFloorSource(): void {
+    const cfg = this._config;
+    const hass = this.hass;
+    if (!cfg || !hass) return;
+    const ids = (cfg.floors ?? []).map((f) => f.island_power).filter((id): id is string => !!id && hasNum(hass, id));
+    const invId = hasNum(hass, cfg.inverter?.load_power) ? cfg.inverter?.load_power : cfg.inverter?.power;
+    if (!ids.length || !hasNum(hass, invId)) return;
+    const floorsW = ids.reduce((sum, id) => sum + toNum(hass, id), 0);
+    this._floorSourceAuto = stepFloorSource(this._floorSourceAuto, floorSourceHint(floorsW, toNum(hass, invId)), Date.now());
+  }
+
+  /** Odkud jedou okruhy FVE pater: volba v konfiguraci, entita přepínače, jinak odhad z výkonů. */
+  private _floorSource(): FloorSource {
+    const o = this._config?.options;
+    if (o?.floors_source === 'fve' || o?.floors_source === 'grid') return o.floors_source;
+    const entity = o?.floors_source_entity;
+    const fromEntity = entity ? floorSourceFromState(this.hass?.states[entity]?.state) : null;
+    return fromEntity ?? this._floorSourceAuto?.source ?? 'fve';
   }
 
   protected updated(changed: PropertyValues<this>): void {
@@ -995,6 +1030,16 @@ export class FveFlowCard extends LitElement {
 
     const flow = (id: string, d: string, extra: Partial<FlowOptions> & { power: number; color: string }) =>
       renderFlow(id, d, { ...base, reverse: false, hidden: false, ...extra });
+    // Okruhy FVE pater přepnuté na síť: tok do nich vede ze sítě, měnič do pater nic nedává.
+    const floorsFromGrid = this._floorSource() === 'grid';
+    const islandP = (f: FloorConfig) =>
+      f.island_power && hasNum(this.hass, f.island_power)
+        ? toNum(this.hass, f.island_power)
+        : floorsFromGrid
+          ? 0
+          : islandTotal;
+    const islandDot = (i: number) =>
+      floorsFromGrid ? FLOOR_DOTS.grid[i % FLOOR_DOTS.grid.length] : FLOOR_DOTS.island[i % FLOOR_DOTS.island.length];
 
     return html`
       <ha-card>
@@ -1039,17 +1084,14 @@ export class FveFlowCard extends LitElement {
                 color: C.grid,
               })
             : nothing}
-          ${layout.paths.islandTaps.map((d, i) => {
+          ${(floorsFromGrid ? layout.paths.islandTapsGrid : layout.paths.islandTaps).map((d, i) => {
             // Layout drží min. 1 slot patra — bez nakonfigurovaného patra žádný tok.
             const f = floors[i];
             if (!f) return nothing;
-            const p = f.island_power && hasNum(this.hass, f.island_power)
-              ? toNum(this.hass, f.island_power)
-              : islandTotal;
             return flow(`island-${i}`, d, {
-              power: p,
-              color: C.island,
-              dotColor: FLOOR_DOTS.island[i % FLOOR_DOTS.island.length],
+              power: islandP(f),
+              color: floorsFromGrid ? C.grid : C.island,
+              dotColor: islandDot(i),
             });
           })}
           ${layout.paths.gridTaps.map((d, i) => {
@@ -1075,14 +1117,13 @@ export class FveFlowCard extends LitElement {
           ${layout.backButton ? this._backButton(layout.backButton) : nothing}
           ${this._nodeSolcast(layout.solcast)}
           ${this._nodeGrid(layout.grid, gridTotal, gridKnown)}
-          ${layout.floors.map((r, i) => (floors[i] ? this._nodeFloor(r, floors[i]) : nothing))}
+          ${layout.floors.map((r, i) => (floors[i] ? this._nodeFloor(r, floors[i], floorsFromGrid) : nothing))}
           ${layout.floors.map((r, i) => {
             // Okraj patra jemně zapulzuje barvou tečky, která do něj právě dorazila.
             const f = floors[i];
             if (!f) return nothing;
-            const islandP = f.island_power && hasNum(this.hass, f.island_power) ? toNum(this.hass, f.island_power) : islandTotal;
             return svg`
-              ${this._arrivalPulse(r, islandP, FLOOR_DOTS.island[i % FLOOR_DOTS.island.length])}
+              ${this._arrivalPulse(r, islandP(f), islandDot(i))}
               ${this._floorHasGrid(f)
                 ? this._arrivalPulse(r, this._floorGridPower(f), FLOOR_DOTS.grid[i % FLOOR_DOTS.grid.length])
                 : nothing}`;
@@ -1483,21 +1524,30 @@ export class FveFlowCard extends LitElement {
     `;
   }
 
-  private _nodeFloor(r: Rect, f: FloorConfig): TemplateResult {
+  private _nodeFloor(r: Rect, f: FloorConfig, fromGrid = false): TemplateResult {
     const gridP = this._floorGridPower(f);
     const hasIsland = !!f.island_power && hasNum(this.hass, f.island_power);
     const islandP = hasIsland ? toNum(this.hass, f.island_power) : 0;
     const phases = this._phases(f);
     const hasGridSource = this._floorHasGrid(f);
     const active = Math.abs(gridP) >= this._flowBase().deadband || (hasIsland && Math.abs(islandP) >= this._flowBase().deadband);
-    const accent = hasIsland && islandP > gridP ? C.island : C.grid;
+    // Okruh FVE přepnutý na síť: celé patro bere ze sítě.
+    const islandColor = fromGrid ? C.grid : C.island;
+    const accent = !fromGrid && hasIsland && islandP > gridP ? C.island : C.grid;
     // FVE chip(y) vlevo (kudy vstupuje zelený tok z měniče), grid fáze
     // vpravo (kudy vstupuje modrý tok ze sítě). Připraveno i na 3f FVE.
     // Vlastní název z nastavení platí jen pro chip; popisky „FVE / síť"
     // a řádek energie zůstávají se statickým „FVE".
     const fveChipName = f.island_name || 'FVE';
     const fveChips: PhaseSpec[] = hasIsland
-      ? [{ entity: f.island_power!, name: fveChipName, icon: 'mdi:solar-power', label: 'FVE' }]
+      ? [
+          {
+            entity: f.island_power!,
+            name: fveChipName,
+            icon: fromGrid ? 'mdi:transmission-tower' : 'mdi:solar-power',
+            label: 'FVE',
+          },
+        ]
       : [];
     const gridChips = phases;
 
@@ -1506,14 +1556,14 @@ export class FveFlowCard extends LitElement {
       this._openEntity(
         id,
         chip ? `${f.name || 'Patro'} · ${chip.name}` : this._entityName(id),
-        isFve ? C.island : chip ? PHASE_STYLE[chip.label]?.color ?? C.grid : C.grid,
+        isFve ? islandColor : chip ? PHASE_STYLE[chip.label]?.color ?? C.grid : C.grid,
       );
     };
     const fveStyle = {
-      icon: iconSun,
-      iconColor: C.island,
-      borderColor: 'rgba(0,230,118,0.22)',
-      valueColor: C.island,
+      icon: fromGrid ? iconPylon : iconSun,
+      iconColor: islandColor,
+      borderColor: fromGrid ? 'rgba(79,195,247,0.22)' : 'rgba(0,230,118,0.22)',
+      valueColor: islandColor,
     };
     const gridStyle = (ph: PhaseSpec) => ({
       iconColor: PHASE_STYLE[ph.label]?.color ?? C.grid,
@@ -1555,7 +1605,9 @@ export class FveFlowCard extends LitElement {
         ? svg`
           <text class="floor-val" x="${r.x + r.w - 20}" y="${r.y + 32}" text-anchor="end">
             ${hasIsland
-              ? svg`<tspan class="dim">FVE </tspan><tspan class="val-island strong">${formatPower(islandP)}</tspan>`
+              ? fromGrid
+                ? svg`<tspan class="dim">FVE ze sítě </tspan><tspan class="val-grid strong">${formatPower(islandP)}</tspan>`
+                : svg`<tspan class="dim">FVE </tspan><tspan class="val-island strong">${formatPower(islandP)}</tspan>`
               : nothing}
             ${hasGridSource && hasIsland ? svg`<tspan class="dim"> · </tspan>` : nothing}
             ${hasGridSource

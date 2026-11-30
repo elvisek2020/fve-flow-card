@@ -5,6 +5,26 @@ text vydání na GitHubu — a ten Home Assistant / HACS ukazuje v okně aktuali
 
 Nejnovější verze je nahoře.
 
+## v2.6.0 — 2026-11-30
+
+### ✨ Novinky
+
+- **Okruhy FVE pater ze sítě:** když okruhy pater ručně přepneš na síť (např.
+  panely pod sněhem), karta to ukáže. Linky do okruhů FVE pater vedou z boxu sítě
+  v jeho barvě a z měniče do pater nic nevede. Hodnoty pater zůstávají. Chip
+  okruhu má ikonu sloupu a v hlavičce patra je „FVE ze sítě“.
+  - Volba `options.floors_source` (v editoru *Okruhy FVE pater napájí*):
+    `auto` (výchozí), `fve` nebo `grid`.
+  - `auto` pozná síť podle výkonů: patra berou z okruhů FVE výrazně víc, než
+    dává měnič. Změna platí, až odhad vydrží 90 s. Při malých výkonech pod
+    150 W drží poslední stav.
+  - Volitelná entita `floors_source_entity` (stav přepínače okruhů: on / grid =
+    ze sítě, off / fve = z měniče) má v režimu `auto` přednost před odhadem.
+  - Okno Analýza zatím okruhy FVE pater počítá vždy jako FVE.
+
+> [!TIP]
+> Po aktualizaci obnov stránku bez cache.
+
 ## v2.5.0 — 2026-11-22
 
 ### ✨ Novinky

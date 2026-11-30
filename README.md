@@ -377,6 +377,8 @@ options:
   min_duration: 1.4     # nejrychlejší oběh (s)
   max_duration: 6       # nejpomalejší oběh (s)
   animation: true
+  floors_source: auto   # okruhy FVE pater: auto (podle výkonů) | fve | grid (ze sítě)
+  # floors_source_entity: binary_sensor.okruhy_pater_ze_site  # stav přepínače (nepovinné)
 back_button:
   enabled: true
   path: /lovelace/home  # prázdné = výchozí dashboard (/)
@@ -436,6 +438,17 @@ Poznámky:
   celou šířku — jednofázové patro tak má jeden chip přes celý box.
   Hodnota FVE chipu je zelená, fáze modré; dlouhé názvy se zkrátí s „…"
   (plný název v tooltipu).
+- **Okruhy FVE pater ze sítě** (`options.floors_source`): když jsou okruhy pater
+  (`island_power`) ručně přepnuté na síť (např. panely pod sněhem), linky do nich
+  vedou z boxu sítě místo z měniče, v barvě sítě. Hodnoty pater zůstávají, chip
+  okruhu má ikonu sloupu a v hlavičce patra je „FVE ze sítě“. Měnič do pater nic
+  nedává. `auto` (výchozí) to pozná sám: součet `island_power` pater je víc než
+  1,3 × výkon měniče + 100 W (z měniče patra berou vždy méně, než dává, protože
+  měnič napájí ještě něco navíc). Změna platí, až odhad vydrží 90 s. Při malých
+  výkonech (patra i měnič pod 150 W) a v pásmu mezi prahy drží poslední stav.
+  `fve` / `grid` stav pevně nastaví. Entita `floors_source_entity` (on / grid /
+  síť = ze sítě, off / fve = z měniče) má v režimu `auto` přednost před odhadem.
+  Okno Analýza zatím `island_power` počítá vždy jako FVE.
 - **Fáze bez vlastního názvu** se zobrazí jako L1/L2/L3 s ikonou `mdi:flash`.
 - **Nedostupné entity** (`unavailable` / `unknown`) se zobrazí jako „—" a baterie
   zešedne — nevypadají jako 0 W / 0 %. Mini karta pak gauge vykreslí bez ručičky.

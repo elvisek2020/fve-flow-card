@@ -32,6 +32,8 @@ export interface Layout {
     /** Síť domu → AC IN měniče (nabíjení ze sítě); prázdné = nekreslí se (mobil). */
     gridAcIn: string;
     islandTaps: string[];
+    /** Okruhy FVE pater napájené ze sítě: z levého boku sítě po stejném trunku (místo z měniče). */
+    islandTapsGrid: string[];
     gridTaps: string[];
   };
 }
@@ -206,6 +208,12 @@ export function computeLayout(floorCount: number, opts: LayoutOptions = {}): Lay
       const fy = f.y + f.h / 2;
       return `M ${inverter.x + inverter.w} ${invOutY} H ${ISLAND_TRUNK_X} V ${fy} H ${f.x}`;
     }),
+    // Spodní část levého boku sítě: pod spojkou síť → AC IN (bez bloku nabíjení
+    // vede na 3/4 výšky), takže se s ní trunk nekříží.
+    islandTapsGrid: floors.map((f) => {
+      const fy = f.y + f.h / 2;
+      return `M ${grid.x} ${grid.y + grid.h - 30} H ${ISLAND_TRUNK_X} V ${fy} H ${f.x}`;
+    }),
     gridTaps: floors.map((f) => {
       const fy = f.y + f.h / 2;
       return `M ${grid.x + grid.w} ${gridPortY} H ${GRID_TRUNK_X} V ${fy} H ${f.x + f.w}`;
@@ -324,6 +332,10 @@ export function computeMobileLayout(floorCount: number, opts: LayoutOptions = {}
     const fy = f.y + f.h / 2;
     return `M ${grid.x + grid.w} ${gridPortY} H ${MOBILE_GRID_TRUNK_X} V ${fy} H ${f.x + f.w}`;
   });
+  const islandTapsGrid = floors.map((f) => {
+    const fy = f.y + f.h / 2;
+    return `M ${grid.x} ${grid.y + grid.h - 30} H ${MOBILE_ISLAND_TRUNK_X} V ${fy} H ${f.x}`;
+  });
 
   return {
     width: MOBILE_WIDTH,
@@ -339,6 +351,6 @@ export function computeMobileLayout(floorCount: number, opts: LayoutOptions = {}
     analysisButton,
     forecastButton,
     chargeBlock,
-    paths: { pvMppt, mpptInv, batInv, pvSolcast, gridAcIn, islandTaps, gridTaps },
+    paths: { pvMppt, mpptInv, batInv, pvSolcast, gridAcIn, islandTaps, islandTapsGrid, gridTaps },
   };
 }

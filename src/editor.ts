@@ -190,6 +190,24 @@ const SCHEMA = [
       { name: 'max_duration', selector: numBox(1, 20, 0.5), default: 6 },
       { name: 'animation', selector: BOOL, default: true },
       { name: 'sparklines', selector: BOOL, default: true },
+      {
+        name: 'floors_source',
+        selector: {
+          select: {
+            mode: 'dropdown',
+            options: [
+              { value: 'auto', label: 'Automaticky podle výkonů' },
+              { value: 'fve', label: 'Z měniče (FVE)' },
+              { value: 'grid', label: 'Ze sítě' },
+            ],
+          },
+        },
+        default: 'auto',
+      },
+      {
+        name: 'floors_source_entity',
+        selector: { entity: { domain: ['binary_sensor', 'input_boolean', 'switch', 'input_select', 'select', 'sensor'] } },
+      },
     ],
   },
   {
@@ -353,6 +371,8 @@ const LABELS: Record<string, string> = {
   max_duration: 'Nejpomalejší oběh tečky — těsně nad mrtvou zónou (s)',
   animation: 'Animace pulzujících teček zapnuté',
   sparklines: 'Mini trendové křivky v rozích uzlů',
+  floors_source: 'Okruhy FVE pater napájí',
+  floors_source_entity: 'Stav přepínače okruhů pater (nepovinné)',
   yellow_from: 'Žlutá od hodnoty (pod ní červená)',
   green_from: 'Zelená od hodnoty',
   bar_max: 'Rozsah progress baru (max)',
@@ -378,6 +398,10 @@ const HELPERS: Record<string, string> = {
   min_duration: 'Čas v sekundách, za který jedna tečka oběhne celou linku, když je výkon na hraně `max_flow_w` (nejrychlejší možný pohyb).',
   max_duration: 'Čas v sekundách, za který jedna tečka oběhne celou linku, když je výkon jen kousek nad `deadband_w` (nejpomalejší, "sotva tekoucí" pohyb).',
   animation: 'Vypnutím se pulzující tečky nekreslí vůbec — čísla, barvy a stavy uzlů se ale dál aktualizují normálně. Vhodné na slabší zařízení nebo pokud animace nechceš.',
+  floors_source:
+    'Automaticky: když patra berou z okruhů FVE výrazně víc, než dává měnič (víc než 1,3 × výkon měniče + 100 W), jedou ze sítě; změna platí po 90 s. Ze sítě: linky do okruhů FVE vedou z boxu sítě, měnič do pater nic nedává.',
+  floors_source_entity:
+    'Entita přepínače okruhů (binary_sensor nebo input_select): on / grid / síť = ze sítě, off / fve = z měniče. V automatickém režimu má přednost před odhadem z výkonů.',
   sparklines: 'Malá křivka trendu za poslední hodinu v pravém horním rohu uzlů FVE, baterie (SoC), měnič a síť. Data se tahají z historie HA a obnovují se každých 5 minut.',
   capacity: 'Entita v kWh, Wh nebo Ah (Ah se přepočte přes jmenovité napětí níže). Potřebná pro prognózu, Analýzu a pruh energie.',
   nominal_voltage:

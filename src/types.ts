@@ -268,6 +268,16 @@ export interface OptionsConfig {
   animation?: boolean;
   /** Mini trendové křivky (poslední hodina) v rozích uzlů FVE/baterie/měnič/síť. Default zapnuto. */
   sparklines?: boolean;
+  /**
+   * Odkud jedou okruhy FVE pater (`island_power`): `auto` podle výkonů (default),
+   * `fve` vždy z měniče, `grid` vždy ze sítě (okruhy ručně přepnuté na síť).
+   */
+  floors_source?: 'auto' | 'fve' | 'grid';
+  /**
+   * Stav přepínače okruhů pater (on / grid / síť = ze sítě, off / fve = z měniče).
+   * V režimu `auto` má přednost před odhadem z výkonů.
+   */
+  floors_source_entity?: string;
 }
 
 /**
